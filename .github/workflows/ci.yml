@@ -34,14 +34,15 @@ jobs:
       matrix:
         # Both platforms, because both are where this daemon actually runs:
         # launchd on macOS, systemd on Linux -- see packaging/.
-        # Ubuntu is pinned: ubuntu-latest moved to 26.04, which has no Python 3.9 build.
-        os: [ubuntu-24.04, macos-latest]
+        os: [ubuntu-latest, macos-latest]
         # 3.9 is the floor, not a stand-in for "old": it's what macOS ships
         # (no pyenv, no separate install) and what the production instances
         # of this daemon actually run under. 3.13 is current. See
         # pyproject.toml's `requires-python`.
         python: ['3.9', '3.13']
-    runs-on: ${{ matrix.os }}
+    # Ubuntu really runs on 24.04: ubuntu-latest moved to 26.04, which has no Python 3.9
+    # build. The matrix value stays as is because branch protection requires these job names.
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && 'ubuntu-24.04' || matrix.os }}
     name: ${{ matrix.os }} · py${{ matrix.python }}
 
     steps:
