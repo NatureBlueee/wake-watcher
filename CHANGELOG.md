@@ -8,6 +8,20 @@ The git history of the private repository this was extracted from is not
 published — it carries machine paths, session ids and internal project names.
 This file is the public record of what changed and why.
 
+## [Unreleased]
+
+### Fixed
+
+- **Memory grew with the length of the sessions being watched.** Every scan read
+  the whole transcript of each blocked or failed session and kept every parsed
+  record, only to look at the last assistant message. Parsed JSON costs about
+  11x the file size: a production daemon peaked at 12.8 GB. The routine check now
+  reads backwards from the end of the file and stops at that message; the paths
+  that do need the whole file go through it one line at a time. Measured on a
+  1 GB transcript: 14 MB for the routine check, 99 MB for a full read.
+- A transcript line that is not valid UTF-8 is now skipped like any other broken
+  line. It used to raise out of the scan loop.
+
 ## [0.1.2] — 2026-08-20
 
 The one command this README offered to someone who had not installed anything
