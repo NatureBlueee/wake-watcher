@@ -75,6 +75,7 @@ PYTEST_TESTS=(
   test_session_limit_wake
   test_claude_resolution
   test_check_string_cli
+  test_transcript_memory
 )
 
 if [ "$MANIFEST_ONLY" -eq 1 ]; then

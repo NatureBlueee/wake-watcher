@@ -600,23 +600,81 @@ def read_job_state(job_dir: Path) -> dict | None:
 
 
 # ── transcript tail criterion (owner 2026-06-25/26) ──
-def _load_transcript_records(path: str) -> list[dict]:
-    """Read the transcript (.jsonl), parse line by line, skip lines that can't be read/parsed."""
+# Stands in for every record no criterion looks at, so record counts and indices still hold.
+_OTHER_RECORD: dict = {}
+
+
+def _slim_record(raw: bytes) -> dict | None:
+    """Parse one transcript line, keeping only the fields the criteria read.
+
+    Blank, broken and non-object lines → None (not counted as records).
+    """
+    raw = raw.strip()
+    if not raw:
+        return None
     try:
-        lines = Path(path).read_text(encoding="utf-8").splitlines()
+        obj = json.loads(raw)
+    except ValueError:  # covers JSONDecodeError and UnicodeDecodeError
+        return None
+    if not isinstance(obj, dict):
+        return None
+    is_user = _is_main_user(obj)
+    if not is_user and not _is_main_assistant(obj):
+        return _OTHER_RECORD
+    slim = {k: obj[k] for k in ("type", "timestamp", "isApiErrorMessage") if k in obj}
+    if is_user or obj.get("isApiErrorMessage"):
+        slim["message"] = {"content": _message_text(obj)}
+    return slim
+
+
+def _load_transcript_records(path: str) -> list[dict]:
+    """Read the whole transcript (.jsonl) line by line, keeping slim records only.
+
+    Never go back to read_text() plus a list of fully parsed records: that costs about 11x
+    the file size, and it took a production daemon to a 12.8 GB peak.
+    """
+    try:
+        with open(path, "rb") as f:
+            return [r for r in map(_slim_record, f) if r is not None]
     except OSError:
         return []
+
+
+def _iter_lines_reversed(path: str, block: int = 65536):
+    """Yield the file's lines (bytes) from last to first."""
+    with open(path, "rb") as f:
+        pos = f.seek(0, os.SEEK_END)
+        parts: list[bytes] = []  # pieces of a line still missing its start, latest piece first
+        while pos > 0:
+            n = min(block, pos)
+            pos -= n
+            f.seek(pos)
+            lines = f.read(n).split(b"\n")
+            if len(lines) > 1:
+                yield lines[-1] + b"".join(reversed(parts))
+                yield from reversed(lines[1:-1])
+                parts = []
+            parts.append(lines[0])
+        yield b"".join(reversed(parts))
+
+
+def _load_transcript_tail(path: str) -> list[dict]:
+    """The last main-conversation assistant message and everything after it, in file order.
+
+    This is all the routine per-scan judgement needs, so it never reads the rest of the file.
+    """
     recs: list[dict] = []
-    for ln in lines:
-        ln = ln.strip()
-        if not ln:
-            continue
-        try:
-            obj = json.loads(ln)
-        except json.JSONDecodeError:
-            continue
-        if isinstance(obj, dict):
-            recs.append(obj)
+    try:
+        for raw in _iter_lines_reversed(path):
+            rec = _slim_record(raw)
+            if rec is None:
+                continue
+            recs.append(rec)
+            if _is_main_assistant(rec):
+                break
+    except OSError:
+        return []
+    recs.reverse()
     return recs
 
 
@@ -748,7 +806,7 @@ def transcript_wake_decision(st: dict) -> dict:
     path = st.get("linkScanPath") or st.get("transcriptPath")
     if not path:
         return {"action": "skip", "reason": "no transcript path", "escaped": False}
-    recs = _load_transcript_records(path)
+    recs = _load_transcript_tail(path)
 
     last_asst_idx: int | None = None
     last_asst: dict | None = None
